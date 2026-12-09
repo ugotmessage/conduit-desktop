@@ -7,6 +7,16 @@ import { invoke, listen, type UnlistenFn } from "../../lib/electron";
 import { getTerminalTheme } from "../../lib/terminalTheme";
 import { AGENT_NEWLINE_SEQUENCE, isAgentNewlineKey, type AgentZoom } from "../../lib/agentTerminalKeys";
 import { isTerminalCopyShortcut, isTerminalPasteShortcut, resolveCtrlCCopiesSelection } from "../../lib/terminalClipboardKeys";
+import {
+  captureTerminalViewport,
+  fitPreservingViewport,
+  fitTerminalIfUsable,
+  isTerminalHostUsable,
+  releaseTerminalViewport,
+  replaceTerminalViewport,
+  restoreTerminalViewport,
+  type TerminalViewportSnapshot,
+} from "../../lib/terminalViewport";
 import { AGENT_TERMINAL_ATTR, AGENT_ZOOM_EVENT } from "../../lib/zoomKeys";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { buildTerminalFontStack } from "../../lib/terminalFont";
@@ -25,13 +35,28 @@ interface TerminalEntry {
   webgl: WebglAddon | null;
   webglFailed: boolean;
   started: boolean;         // whether terminal_start was already called
+  /** Last known viewport while the host was usable (survives hide / remount). */
+  viewportSnapshot: TerminalViewportSnapshot | null;
 }
 const terminalRegistry = new Map<string, TerminalEntry>();
+
+function stashViewport(entry: TerminalEntry): void {
+  entry.viewportSnapshot = replaceTerminalViewport(
+    entry.viewportSnapshot,
+    captureTerminalViewport(entry.terminal),
+  );
+}
+
+function restoreStashedViewport(entry: TerminalEntry): void {
+  restoreTerminalViewport(entry.terminal, entry.viewportSnapshot);
+}
 
 /** Clean up a terminal from the registry (call when session is actually closed) */
 export function disposeTerminalEntry(sessionId: string): void {
   const entry = terminalRegistry.get(sessionId);
   if (entry) {
+    releaseTerminalViewport(entry.viewportSnapshot);
+    entry.viewportSnapshot = null;
     entry.webgl?.dispose();
     entry.terminal.dispose();
     clearTerminalRendererMode(sessionId);
@@ -73,7 +98,17 @@ export function getTerminalForEditCopy(): Terminal | null {
 
 interface TerminalViewProps {
   sessionId: string;
+  /**
+   * Keyboard-focus intent for this terminal (pane focused + tab selected).
+   * Defaults to true for callers that only mount one terminal.
+   */
   isActive?: boolean;
+  /**
+   * Whether the terminal host is on-screen (tab selected). Optional and
+   * backwards-compatible: when omitted, geometry is gated by host size alone
+   * so display:none tabs still skip zero-sized fits without PaneContent changes.
+   */
+  isVisible?: boolean;
   isAgentTerminal?: boolean;
   /** Agent terminals: this pane's own font size, overriding the AI terminal font setting. */
   fontSize?: number;
@@ -86,6 +121,7 @@ interface TerminalViewProps {
 export default function TerminalView({
   sessionId,
   isActive = true,
+  isVisible,
   isAgentTerminal = false,
   fontSize,
   onFontZoom,
@@ -96,6 +132,8 @@ export default function TerminalView({
   const [terminal, setTerminal] = useState<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
   const resizeTimeoutRef = useRef<number | null>(null);
+  const fitGenerationRef = useRef(0);
+  const hostWasUsableRef = useRef(false);
   const contextMenuSelectionRef = useRef("");
   const onTitleChangeRef = useRef(onTitleChange);
   const startedRef = useRef(false);
@@ -103,24 +141,37 @@ export default function TerminalView({
   const onFontZoomRef = useRef(onFontZoom);
   useEffect(() => { onFontZoomRef.current = onFontZoom; }, [onFontZoom]);
   const [settingFontSize, setSettingFontSize] = useState<number | null>(null);
+  // Explicit visibility from the parent when provided; otherwise size checks decide.
+  const visibilityAllowed = isVisible ?? true;
+  const visibilityAllowedRef = useRef(visibilityAllowed);
+  useEffect(() => { visibilityAllowedRef.current = visibilityAllowed; }, [visibilityAllowed]);
 
   // Create or reuse terminal instance
   useEffect(() => {
     if (!terminalRef.current) return;
+    const host = terminalRef.current;
+    const generation = ++fitGenerationRef.current;
 
     // Check if a preserved terminal exists from a previous mount
     const existing = terminalRegistry.get(sessionId);
     if (existing) {
       // Reattach the preserved xterm DOM element into the new container
-      terminalRef.current.appendChild(existing.element);
+      host.appendChild(existing.element);
       fitAddonRef.current = existing.fitAddon;
       startedRef.current = existing.started;
       setTerminal(existing.terminal);
-      // Re-fit to new container dimensions
-      requestAnimationFrame(() => {
-        existing.fitAddon.fit();
+      // Re-fit only when the new host has real dimensions; restore stashed viewport.
+      const raf = requestAnimationFrame(() => {
+        if (generation !== fitGenerationRef.current) return;
+        if (!visibilityAllowedRef.current || !fitTerminalIfUsable(existing.fitAddon, host)) return;
+        restoreStashedViewport(existing);
+        hostWasUsableRef.current = true;
+        stashViewport(existing);
       });
       return () => {
+        cancelAnimationFrame(raf);
+        fitGenerationRef.current++;
+        if (isTerminalHostUsable(host)) stashViewport(existing);
         // On unmount: detach (don't dispose) — preserve in registry
         if (existing.element.parentNode) {
           existing.element.parentNode.removeChild(existing.element);
@@ -132,7 +183,7 @@ export default function TerminalView({
     const termElement = document.createElement("div");
     termElement.style.width = "100%";
     termElement.style.height = "100%";
-    terminalRef.current.appendChild(termElement);
+    host.appendChild(termElement);
 
     const termDefaults = useSettingsStore.getState().sessionDefaultsTerminal;
     const term = new Terminal({
@@ -153,22 +204,29 @@ export default function TerminalView({
 
     // Default DOM is stable. A per-session choice can enable WebGL live.
 
-    fitAddon.fit();
-
     // Store in registry for preservation
-    terminalRegistry.set(sessionId, {
+    const entry: TerminalEntry = {
       terminal: term,
       fitAddon,
       element: termElement,
       webgl: null,
       webglFailed: false,
       started: false,
-    });
+      viewportSnapshot: null,
+    };
+    terminalRegistry.set(sessionId, entry);
     startedRef.current = false;
+
+    if (visibilityAllowedRef.current && fitTerminalIfUsable(fitAddon, host)) {
+      hostWasUsableRef.current = true;
+      stashViewport(entry);
+    }
 
     setTerminal(term);
 
     return () => {
+      fitGenerationRef.current++;
+      if (isTerminalHostUsable(host)) stashViewport(entry);
       // On unmount: detach (don't dispose) — preserve in registry
       if (termElement.parentNode) {
         termElement.parentNode.removeChild(termElement);
@@ -223,7 +281,15 @@ export default function TerminalView({
     return () => document.removeEventListener(TERMINAL_RENDERER_EVENT, onChange);
   }, [sessionId, terminal]);
 
-  const refit = useCallback(() => fitAddonRef.current?.fit(), []);
+  const refit = useCallback(() => {
+    const entry = terminalRegistry.get(sessionId);
+    const host = terminalRef.current;
+    if (!entry || !visibilityAllowed) return;
+    if (fitPreservingViewport(entry.terminal, entry.fitAddon, host)) {
+      hostWasUsableRef.current = true;
+      stashViewport(entry);
+    }
+  }, [sessionId, visibilityAllowed]);
   useTerminalFontFamily(terminal, refit);
 
   // Live-update terminal theme when app theme changes
@@ -265,8 +331,21 @@ export default function TerminalView({
     const size = fontSize ?? settingFontSize;
     if (!size || terminal.options.fontSize === size) return;
     terminal.options.fontSize = size;
-    fitAddonRef.current?.fit();
-  }, [terminal, isAgentTerminal, fontSize, settingFontSize]);
+    refit();
+  }, [terminal, isAgentTerminal, fontSize, settingFontSize, refit]);
+
+  // Keep a live viewport snapshot while the host is usable so hide/remount
+  // can restore history vs follow-bottom without racing display:none.
+  useEffect(() => {
+    if (!terminal) return;
+    const onScroll = terminal.onScroll(() => {
+      const entry = terminalRegistry.get(sessionId);
+      if (!entry || entry.terminal !== terminal) return;
+      if (!visibilityAllowed || !isTerminalHostUsable(terminalRef.current)) return;
+      stashViewport(entry);
+    });
+    return () => onScroll.dispose();
+  }, [terminal, sessionId, visibilityAllowed]);
 
   // Agent terminals: Shift+Enter inserts a new line instead of submitting.
   // Clipboard: Cmd+C (macOS, via edit-copy-key + fallback here), Ctrl+Shift+C/V.
@@ -371,47 +450,97 @@ export default function TerminalView({
     }).catch((error) => console.error("[terminal] Failed to open native context menu:", error));
   }, [terminal, sessionId]);
 
-  // Re-fit and focus when tab becomes active
+  // Re-fit and focus when tab becomes keyboard-active; never fit while hidden.
   useEffect(() => {
-    if (isActive && terminal && fitAddonRef.current) {
-      // Defer to next frame so the container has its correct dimensions
-      requestAnimationFrame(() => {
-        fitAddonRef.current?.fit();
-        // Only focus terminal if no input/textarea currently has focus (prevents stealing from AI panel)
-        const active = document.activeElement;
-        const isInputFocused = active?.tagName === 'INPUT' || active?.tagName === 'TEXTAREA' || (active as HTMLElement)?.isContentEditable;
-        if (!isInputFocused) {
-          terminal.focus();
-        }
-      });
-    }
-  }, [isActive, terminal]);
+    if (!visibilityAllowed || !terminal) return;
+    const entry = terminalRegistry.get(sessionId);
+    if (!entry) return;
+    const generation = ++fitGenerationRef.current;
+    const host = terminalRef.current;
+    const raf = requestAnimationFrame(() => {
+      if (generation !== fitGenerationRef.current) return;
+      if (!visibilityAllowed) return;
+      if (!fitTerminalIfUsable(entry.fitAddon, host)) return;
+      restoreStashedViewport(entry);
+      hostWasUsableRef.current = true;
+      stashViewport(entry);
+      // Only focus terminal if no input/textarea currently has focus (prevents stealing from AI panel)
+      const active = document.activeElement;
+      const isInputFocused = active?.tagName === "INPUT" || active?.tagName === "TEXTAREA" || (active as HTMLElement)?.isContentEditable;
+      if (isActive && !isInputFocused) {
+        terminal.focus();
+      }
+    });
+    return () => {
+      cancelAnimationFrame(raf);
+      fitGenerationRef.current++;
+    };
+  }, [isActive, terminal, sessionId, visibilityAllowed]);
 
-  // Handle window resize with debouncing
+  // Freeze viewport when the host collapses (display:none); restore after it returns.
+  useEffect(() => {
+    if (!visibilityAllowed) {
+      const entry = terminalRegistry.get(sessionId);
+      if (entry && hostWasUsableRef.current) {
+        // Parent flipped isVisible off before layout may collapse; keep last live stash.
+        hostWasUsableRef.current = false;
+        fitGenerationRef.current++;
+      }
+    }
+  }, [visibilityAllowed, sessionId]);
+
+  // Handle window / host resize with debouncing. Skip zero-sized fits.
   const handleResize = useCallback(() => {
     if (resizeTimeoutRef.current) {
       clearTimeout(resizeTimeoutRef.current);
     }
 
     resizeTimeoutRef.current = window.setTimeout(() => {
-      if (fitAddonRef.current && terminal) {
-        fitAddonRef.current.fit();
+      resizeTimeoutRef.current = null;
+      const entry = terminalRegistry.get(sessionId);
+      const host = terminalRef.current;
+      if (!entry || !terminal) return;
+
+      const usable = visibilityAllowed && isTerminalHostUsable(host);
+      if (!usable) {
+        // Freeze the last live snapshot. Do not re-capture after collapse:
+        // a zero-sized host / viewport sync can already have yanked ydisp to 0.
+        if (hostWasUsableRef.current) {
+          hostWasUsableRef.current = false;
+          fitGenerationRef.current++;
+        }
+        return;
       }
+
+      const generation = ++fitGenerationRef.current;
+      const wasCollapsed = !hostWasUsableRef.current;
+      if (wasCollapsed) {
+        if (!fitTerminalIfUsable(entry.fitAddon, host)) return;
+        if (generation !== fitGenerationRef.current) return;
+        restoreStashedViewport(entry);
+      } else if (!fitPreservingViewport(terminal, entry.fitAddon, host)) {
+        return;
+      }
+      if (generation !== fitGenerationRef.current) return;
+      hostWasUsableRef.current = true;
+      stashViewport(entry);
     }, 100);
-  }, [terminal]);
+  }, [terminal, sessionId, visibilityAllowed]);
 
   useEffect(() => {
     window.addEventListener("resize", handleResize);
 
-    if (terminalRef.current) {
+    const host = terminalRef.current;
+    if (host) {
       const resizeObserver = new ResizeObserver(handleResize);
-      resizeObserver.observe(terminalRef.current);
+      resizeObserver.observe(host);
 
       return () => {
         window.removeEventListener("resize", handleResize);
         resizeObserver.disconnect();
         if (resizeTimeoutRef.current) {
           clearTimeout(resizeTimeoutRef.current);
+          resizeTimeoutRef.current = null;
         }
       };
     }
@@ -420,6 +549,7 @@ export default function TerminalView({
       window.removeEventListener("resize", handleResize);
       if (resizeTimeoutRef.current) {
         clearTimeout(resizeTimeoutRef.current);
+        resizeTimeoutRef.current = null;
       }
     };
   }, [handleResize]);
@@ -480,17 +610,20 @@ export default function TerminalView({
     });
 
     const reportSize = async () => {
-      if (fitAddonRef.current) {
-        fitAddonRef.current.fit();
-        const { cols, rows } = terminal;
-        try {
-          await invoke("terminal_resize", { sessionId, cols, rows });
-        } catch (err) {
-          console.error("Failed to report initial size:", err);
-        }
+      const entry = terminalRegistry.get(sessionId);
+      const host = terminalRef.current;
+      if (!entry) return;
+      if (!visibilityAllowedRef.current || !fitPreservingViewport(terminal, entry.fitAddon, host)) return;
+      hostWasUsableRef.current = true;
+      stashViewport(entry);
+      const { cols, rows } = terminal;
+      try {
+        await invoke("terminal_resize", { sessionId, cols, rows });
+      } catch (err) {
+        console.error("Failed to report initial size:", err);
       }
     };
-    reportSize();
+    void reportSize();
 
     return () => {
       if (unlisten) unlisten();

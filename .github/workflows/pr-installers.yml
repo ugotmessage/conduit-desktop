@@ -75,6 +75,9 @@ jobs:
           src/components/entries/__tests__/EntryDialog.test.tsx
           src/components/connections/__tests__/QuickConnect.test.tsx
           src/lib/__tests__/terminalClipboardKeys.test.ts
+          src/lib/__tests__/terminalViewport.test.ts
+          src/components/sessions/__tests__/TerminalView.viewport.test.tsx
+          src/components/sessions/__tests__/RdpView.keyboard.test.tsx
           electron/ipc/__tests__/menu.test.ts
           src/stores/__tests__/entry-rdp-proxy.test.ts
           src/components/entries/__tests__/ProxyTab.test.tsx
