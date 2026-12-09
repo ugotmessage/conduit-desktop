@@ -766,41 +766,83 @@ export default function RdpView({ sessionId, entryId: _entryId, isActive = true,
     return () => container.removeEventListener("wheel", handleWheel);
   }, [sessionId, status]);
 
-  // Handle key down
-  const handleKeyDown = async (e: React.KeyboardEvent) => {
-    e.preventDefault();
+  // Track forwarded physical keys, not e.key (which can change with IME/Shift).
+  const pressedKeys = useRef(new Map<string, string>());
+  const releaseKey = useCallback((code: string, key: string) => {
+    void invoke("rdp_key_up", { sessionId, key, code }).catch((err) => {
+      console.error("Key up error:", err);
+    });
+  }, [sessionId]);
 
+  const releasePressedKeys = useCallback(() => {
+    const keys = Array.from(pressedKeys.current.entries()).reverse();
+    pressedKeys.current.clear();
+    for (const [code, key] of keys) releaseKey(code, key);
+  }, [releaseKey]);
+
+  // A keyup may never reach the renderer after Cmd+Tab, an OS shortcut,
+  // changing session tabs, or opening a local dialog.
+  useEffect(() => {
+    if (!isActive || status !== "connected" || rdpMode === "xfreerdp") {
+      releasePressedKeys();
+      return;
+    }
+    const onVisibilityChange = () => {
+      if (document.hidden) releasePressedKeys();
+    };
+    window.addEventListener("blur", releasePressedKeys);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("blur", releasePressedKeys);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      releasePressedKeys();
+    };
+  }, [isActive, status, rdpMode, releasePressedKeys]);
+
+  // macOS may swallow a modifier keyup even without a blur. Reconcile
+  // previously forwarded modifiers with the next DOM event before forwarding it.
+  const reconcileModifiers = (e: React.KeyboardEvent) => {
+    const states: [string, boolean][] = [
+      ["Meta", e.metaKey], ["Control", e.ctrlKey],
+      ["Alt", e.altKey], ["Shift", e.shiftKey],
+    ];
+    for (const [prefix, held] of states) {
+      if (held) continue;
+      for (const code of [prefix + "Left", prefix + "Right"]) {
+        if (code === e.code) continue;
+        const key = pressedKeys.current.get(code);
+        if (key === undefined) continue;
+        pressedKeys.current.delete(code);
+        releaseKey(code, key);
+      }
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (!isActive || status !== "connected") return;
+    e.preventDefault();
+    reconcileModifiers(e);
     const modifiers: string[] = [];
     if (e.ctrlKey) modifiers.push("ctrl");
     if (e.altKey) modifiers.push("alt");
     if (e.shiftKey) modifiers.push("shift");
     if (e.metaKey) modifiers.push("meta");
-
-    try {
-      await invoke("rdp_key_down", {
-        sessionId,
-        key: e.key,
-        code: e.code,
-        modifiers,
-      });
-    } catch (err) {
+    pressedKeys.current.set(e.code, e.key);
+    void invoke("rdp_key_down", {
+      sessionId, key: e.key, code: e.code, modifiers,
+    }).catch((err) => {
       console.error("Key down error:", err);
-    }
+    });
   };
 
-  // Handle key up
-  const handleKeyUp = async (e: React.KeyboardEvent) => {
+  const handleKeyUp = (e: React.KeyboardEvent) => {
+    if (!isActive || status !== "connected") return;
     e.preventDefault();
-
-    try {
-      await invoke("rdp_key_up", {
-        sessionId,
-        key: e.key,
-        code: e.code,
-      });
-    } catch (err) {
-      console.error("Key up error:", err);
-    }
+    reconcileModifiers(e);
+    const key = pressedKeys.current.get(e.code);
+    if (key === undefined) return;
+    pressedKeys.current.delete(e.code);
+    releaseKey(e.code, key);
   };
 
   // Prevent context menu
@@ -863,6 +905,9 @@ export default function RdpView({ sessionId, entryId: _entryId, isActive = true,
       className="h-full w-full flex items-center justify-center bg-editor overflow-hidden outline-none relative"
       tabIndex={0}
       onClick={handleContainerClick}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) releasePressedKeys();
+      }}
       onKeyDown={handleKeyDown}
       onKeyUp={handleKeyUp}
     >
