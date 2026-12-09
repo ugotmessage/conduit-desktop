@@ -85,6 +85,7 @@ export default function PaneContent({ paneId, isFocused }: PaneContentProps) {
         return (
           <TerminalView
             sessionId={session.id}
+            isVisible={isPaneActive}
             isActive={isActive}
             onTitleChange={(title) => {
               useSessionStore.getState().updateSessionTitle(session.id, title);
