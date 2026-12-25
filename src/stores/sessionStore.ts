@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { invoke } from "../lib/electron";
 import { disposeTerminalEntry } from "../components/sessions/TerminalView";
+import { disposeGhosttyEntry } from "../components/sessions/GhosttyTerminalView";
+import { clearSessionTerminalEngine } from "../lib/terminalEngine";
 import { disposeCommandEntry } from "../components/sessions/CommandView";
 import { isHomeSession } from "../lib/dashboardSessions";
 
@@ -190,6 +192,8 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     } catch (error) {
       console.error("Failed to close session:", error);
     }
+    disposeGhosttyEntry(id);
+    clearSessionTerminalEngine(id);
     get().removeSession(id);
   },
 }));

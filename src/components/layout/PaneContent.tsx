@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import GhosttyTerminalView from "../sessions/GhosttyTerminalView";
+import { getSessionTerminalEngine } from "../../lib/terminalEngine";
 import VaultKnowledgeView from "../knowledge/VaultKnowledgeView";
 import DashboardSubTabs from "../knowledge/DashboardSubTabs";
 import { useSessionStore } from "../../stores/sessionStore";
@@ -82,6 +84,16 @@ export default function PaneContent({ paneId, isFocused }: PaneContentProps) {
     switch (session.type) {
       case "local_shell":
       case "ssh":
+        if (session.type === "ssh" && getSessionTerminalEngine(session.id) === "ghostty") {
+          return (
+            <GhosttyTerminalView
+              sessionId={session.id}
+              isVisible={isPaneActive}
+              isActive={isActive}
+              onTitleChange={(title) => useSessionStore.getState().updateSessionTitle(session.id, title)}
+            />
+          );
+        }
         return (
           <TerminalView
             sessionId={session.id}

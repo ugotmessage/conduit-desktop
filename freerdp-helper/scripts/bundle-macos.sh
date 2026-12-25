@@ -231,14 +231,10 @@ done
 
 echo ""
 echo "Ad-hoc signing..."
-for f in "$BUNDLE_DIR"/*; do
-    codesign --force --sign - "$f" 2>/dev/null || true
-    echo "  Signed: $(basename "$f")"
-done
-for f in "$BUNDLE_DIR"/ossl-modules/*.dylib; do
+for f in "$BUNDLE_DIR"/* "$BUNDLE_DIR"/ossl-modules/*.dylib; do
     [ -f "$f" ] || continue
-    codesign --force --sign - "$f" 2>/dev/null || true
-    echo "  Signed: ossl-modules/$(basename "$f")"
+    codesign --force --sign - "$f"
+    echo "  Signed: ${f#"$BUNDLE_DIR"/}"
 done
 
 # ── Verify ───────────────────────────────────────────────────────────
@@ -255,7 +251,9 @@ otool -L "$BUNDLE_DIR/conduit-freerdp"
 echo ""
 echo "Checking for remaining non-system references..."
 REMAINING=0
-for f in "$BUNDLE_DIR"/*; do
+for f in "$BUNDLE_DIR"/* "$BUNDLE_DIR"/ossl-modules/*.dylib; do
+    [ -f "$f" ] || continue
+    dependencies=$(otool -L "$f")
     while IFS= read -r line; do
         dep_path=$(echo "$line" | awk '{print $1}')
         case "$dep_path" in
@@ -267,11 +265,12 @@ for f in "$BUNDLE_DIR"/*; do
                 fi
                 ;;
         esac
-    done < <(otool -L "$f" | tail -n +2)
+    done < <(printf '%s\n' "$dependencies" | tail -n +2)
 done
 
 if [ "$REMAINING" -eq 0 ]; then
     echo "  All references resolved!"
 else
-    echo "  $REMAINING unresolved references (may cause runtime errors on machines without these libs)"
+    echo "  $REMAINING unresolved references (may cause runtime errors on machines without these libs)" >&2
+    exit 1
 fi

@@ -98,6 +98,7 @@ jobs:
           src/components/settings/__tests__/SyncTab.test.tsx
           src/hooks/__tests__/useRemoteClipboard.test.tsx
           src/components/sessions/__tests__/VncView.test.tsx
+          src/lib/__tests__/terminalEngine.test.ts
       - name: Test FreeRDP helper protocol parser
         if: runner.os != 'Windows'
         working-directory: freerdp-helper
