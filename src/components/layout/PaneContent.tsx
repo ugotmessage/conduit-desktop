@@ -82,11 +82,18 @@ export default function PaneContent({ paneId, isFocused }: PaneContentProps) {
     }
 
     switch (session.type) {
-      case "ssh":
-        if (getSessionTerminalEngine(session.id) === "ghostty") return <GhosttyTerminalView sessionId={session.id} isVisible={isPaneActive} isActive={isActive} onTitleChange={(title) => useSessionStore.getState().updateSessionTitle(session.id, title)} />;
-        // xterm remains the default and fallback for new sessions.
-        // falls through
       case "local_shell":
+      case "ssh":
+        if (session.type === "ssh" && getSessionTerminalEngine(session.id) === "ghostty") {
+          return (
+            <GhosttyTerminalView
+              sessionId={session.id}
+              isVisible={isPaneActive}
+              isActive={isActive}
+              onTitleChange={(title) => useSessionStore.getState().updateSessionTitle(session.id, title)}
+            />
+          );
+        }
         return (
           <TerminalView
             sessionId={session.id}
