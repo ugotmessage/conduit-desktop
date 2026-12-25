@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { init, Terminal, FitAddon } from "ghostty-web";
+import { Ghostty, Terminal, FitAddon } from "ghostty-web";
+import wasmUrl from "ghostty-web/ghostty-vt.wasm?url";
 import { invoke, listenSync } from "../../lib/electron";
 import { getTerminalTheme } from "../../lib/terminalTheme";
 import { buildTerminalFontStack } from "../../lib/terminalFont";
@@ -8,7 +9,7 @@ import { isTerminalCopyShortcut, isTerminalPasteShortcut, resolveCtrlCCopiesSele
 
 type Entry = { term: Terminal; fit: FitAddon; element: HTMLDivElement; stop: () => void; started: boolean; selection: string };
 const entries = new Map<string, Entry>();
-let initialization: Promise<void> | undefined;
+let initialization: Promise<Ghostty> | undefined;
 export function disposeGhosttyEntry(id: string): void {
   const entry = entries.get(id);
   if (!entry) return;
@@ -49,8 +50,8 @@ export default function GhosttyTerminalView({ sessionId, isActive, isVisible, on
     };
     async function mount() {
       try {
-        initialization ??= init().catch((err) => { initialization = undefined; throw err; });
-        await initialization;
+        initialization ??= Ghostty.load(wasmUrl).catch((err) => { initialization = undefined; throw err; });
+        const ghostty = await initialization;
         if (cancelled || !host) return;
         entry = entries.get(sessionId);
         if (!entry) {
@@ -60,7 +61,7 @@ export default function GhosttyTerminalView({ sessionId, isActive, isVisible, on
           host.appendChild(element);
           const term = new Terminal({
             fontSize: defaults.fontSize, fontFamily: buildTerminalFontStack(defaults.fontFamily),
-            cursorBlink: defaults.cursorBlink, scrollback: defaults.scrollback, theme: getTerminalTheme(), convertEol: true,
+            cursorBlink: defaults.cursorBlink, scrollback: defaults.scrollback, theme: getTerminalTheme(), convertEol: false, ghostty,
           });
           const addon = new FitAddon();
           try { term.loadAddon(addon); term.open(element); }
