@@ -51,6 +51,7 @@
     "eventsource-parser": "^3.0.6",
     "fast-xml-parser": "^5.3.5",
     "fix-path": "^5.0.0",
+    "ghostty-web": "0.4.0",
     "jsqr": "^1.4.0",
     "koffi": "^2.15.2",
     "node-appwrite": "29.4.0",
