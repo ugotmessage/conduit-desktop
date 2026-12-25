@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { getDefaultTerminalEngine, setDefaultTerminalEngine, type TerminalEngine } from "../../../lib/terminalEngine";
+import { getDefaultTerminalEngine, setDefaultTerminalEngine, getSessionTerminalEngine, type TerminalEngine } from "../../../lib/terminalEngine";
 import type { TabProps } from "../SettingsHelpers";
 import { useLayoutStore, findLeaf } from "../../../stores/layoutStore";
 import { useSessionStore } from "../../../stores/sessionStore";
@@ -22,6 +22,7 @@ export default function SessionTerminalTab({ settings, setSettings }: TabProps) 
   });
   const activeType = useSessionStore((state) => state.sessions.find((session) => session.id === activeSessionId)?.type);
   const isTerminal = activeType === "ssh" || activeType === "local_shell";
+  const isGhostty = activeType === "ssh" && !!activeSessionId && getSessionTerminalEngine(activeSessionId) === "ghostty";
   const [mode, setMode] = useState<TerminalRendererMode>("dom");
   useEffect(() => {
     setMode(activeSessionId ? getTerminalRendererMode(activeSessionId) : "dom");
@@ -71,7 +72,7 @@ export default function SessionTerminalTab({ settings, setSettings }: TabProps) 
         <FormField label="Current SSH tab renderer" description="Apply immediately to the selected SSH or local terminal in the focused pane. This does not restart the session or erase scrollback.">
           <Select
             value={mode}
-            disabled={!isTerminal || !focusedPaneId}
+            disabled={!isTerminal || !focusedPaneId || isGhostty}
             onChange={(event) => {
               if (!activeSessionId || !isTerminal) return;
               setTerminalRendererMode(activeSessionId, event.target.value as TerminalRendererMode);
