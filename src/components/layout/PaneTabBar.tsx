@@ -22,6 +22,7 @@ import { connectionErrorText } from "../../lib/errorMessages";
 import { useTierStore } from "../../stores/tierStore";
 import { useDragContext } from "./DragContext";
 import { setTerminalRendererMode, getTerminalRendererMode } from "../../lib/terminalRenderer";
+import { getSessionTerminalEngine } from "../../lib/terminalEngine";
 import { toast } from "../common/Toast";
 import { openDashboardForEntry } from "../../lib/openDashboard";
 import { dashboardViewOf, isHomeSession } from "../../lib/dashboardSessions";
@@ -85,7 +86,9 @@ function tabMenuItems(session: Session | undefined, entry: EntryMeta | undefined
   if (entryId && session?.type !== "dashboard") {
     items.push({ id: "view_info", label: "View Info", icon: "infoCircle" });
   }
-  if (session?.type === "ssh" || session?.type === "local_shell") {
+  if (session?.type === "ssh" && session.status === "connected" && getSessionTerminalEngine(session.id) === "ghostty") {
+    items.push({ id: "ghostty_header", label: "Terminal: Ghostty (experimental)", type: "header" });
+  } else if (session?.type === "ssh" || session?.type === "local_shell") {
     const current = getTerminalRendererMode(session.id);
     items.push({ id: "renderer_header", label: `Renderer (current: ${current.toUpperCase()})`, type: "header" });
     items.push({ id: "renderer_auto", label: "Auto — WebGL, fallback to DOM" });
