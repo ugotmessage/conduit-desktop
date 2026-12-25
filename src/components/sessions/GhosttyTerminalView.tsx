@@ -79,20 +79,21 @@ export default function GhosttyTerminalView({ sessionId, isActive, isVisible, on
           });
           const mac = /mac/i.test(navigator.platform);
           term.attachCustomKeyEventHandler((ev: KeyboardEvent) => {
-            if (ev.type !== "keydown") return true;
+            // Ghostty Web consumes the event when the handler returns true.
+            if (ev.type !== "keydown") return false;
             if (isTerminalCopyShortcut(ev, {
               isMac: mac, hasSelection: term.hasSelection(),
               ctrlCCopiesSelection: resolveCtrlCCopiesSelection(useSettingsStore.getState().sessionDefaultsTerminal, mac),
             })) {
               const text = term.getSelection();
-              if (text) { ev.preventDefault(); void navigator.clipboard.writeText(text).catch(console.error); return false; }
+              if (text) { ev.preventDefault(); void navigator.clipboard.writeText(text).catch(console.error); return true; }
             }
             if (isTerminalPasteShortcut(ev)) {
               ev.preventDefault();
               void navigator.clipboard.readText().then((text) => term.paste(text)).catch(console.error);
-              return false;
+              return true;
             }
-            return true;
+            return false;
           });
           const theme = () => { term.options.theme = getTerminalTheme(); };
           document.addEventListener("conduit:resolved-theme-change", theme);
