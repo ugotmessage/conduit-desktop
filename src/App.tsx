@@ -67,6 +67,7 @@ import { isHomeSession } from "./lib/dashboardSessions";
 import { routeZoomKey } from "./lib/zoomKeys";
 import { resolveEditCopy } from "./lib/terminalClipboardKeys";
 import { getTerminalForEditCopy } from "./components/sessions/TerminalView";
+import { getFocusedGhostty } from "./components/sessions/GhosttyTerminalView";
 
 /**
  * Notification controllers — manage toast + update state and push to overlay window.
@@ -857,7 +858,7 @@ function App() {
 
     // macOS Cmd+C is taken in main before Edit → Copy; copy xterm selection or fall back.
     const unlistenEditCopyKey = window.electron.on("edit-copy-key", () => {
-      const decision = resolveEditCopy(getTerminalForEditCopy());
+      const decision = resolveEditCopy(getFocusedGhostty() ?? getTerminalForEditCopy());
       if (decision.action === "write") window.electron.send("edit-copy-text", decision.text);
       else if (decision.action === "fallback") window.electron.send("edit-copy-fallback");
     });
