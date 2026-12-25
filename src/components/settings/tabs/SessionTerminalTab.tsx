@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { getDefaultTerminalEngine, setDefaultTerminalEngine, type TerminalEngine } from "../../../lib/terminalEngine";
 import type { TabProps } from "../SettingsHelpers";
 import { useLayoutStore, findLeaf } from "../../../stores/layoutStore";
 import { useSessionStore } from "../../../stores/sessionStore";
@@ -13,6 +14,7 @@ import TerminalFontField from "./TerminalFontField";
 const IS_MAC = typeof navigator !== "undefined" && /mac/i.test(navigator.platform);
 
 export default function SessionTerminalTab({ settings, setSettings }: TabProps) {
+  const [engine, setEngine] = useState(getDefaultTerminalEngine);
   const focusedPaneId = useLayoutStore((state) => state.focusedPaneId);
   const activeSessionId = useLayoutStore((state) => {
     const pane = state.focusedPaneId ? findLeaf(state.root, state.focusedPaneId) : null;
@@ -45,6 +47,17 @@ export default function SessionTerminalTab({ settings, setSettings }: TabProps) 
 
   return (
     <div className="space-y-4">
+      <FormField label="SSH Terminal Engine" description="Applies to new SSH tabs only. Existing sessions and their scrollback remain unchanged.">
+        <Select value={engine} onChange={(event) => {
+          const value = event.target.value as TerminalEngine;
+          setDefaultTerminalEngine(value);
+          setEngine(value);
+        }}>
+          <option value="xterm">xterm.js — stable (default)</option>
+          <option value="ghostty">Ghostty Web — experimental</option>
+        </Select>
+      </FormField>
+      <p className={HINT}>DOM / WebGL / Auto renderer settings apply only to xterm.js. Ghostty uses its own WASM parser and canvas renderer.</p>
       <FormField label="Default Shell" description="Shell used when opening new local terminal sessions.">
         <Select value={settings.default_shell} onChange={(e) => setSettings({ ...settings, default_shell: e.target.value })}>
           <option value="default">System Default</option>
